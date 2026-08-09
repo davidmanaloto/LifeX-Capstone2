@@ -78,14 +78,19 @@ export function OrganizationDashboard(): JSX.Element {
     setBusyId(orgId);
 
     try {
-        try {
-        await createOrgStatusChangeAuditEvent(medplum, orgId, name, newActiveState, reason, notes);
-        } catch (err) {
-        console.error('Failed to record audit event', err);
-        setActionError('Status was changed, but the audit record could not be saved. Check the console.');
-        }
+        // The real status change is the source of truth and happens first.
+        // Writing the audit event before this succeeded meant a failed
+        // status update could still leave behind an audit record — and an
+        // error message — claiming a change that never actually happened.
         await medplum.updateResource({ ...org, active: newActiveState });
         await reload();
+
+        try {
+          await createOrgStatusChangeAuditEvent(medplum, orgId, name, newActiveState, reason, notes);
+        } catch (err) {
+          console.error('Failed to record audit event', err);
+          setActionError('Status was changed, but the audit record could not be saved. Check the console.');
+        }
     } catch (err) {
         console.error('Failed to update organization status', err);
         setActionError('That action failed. Check the console for details.');

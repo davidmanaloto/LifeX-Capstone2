@@ -256,58 +256,77 @@ export function AdminDashboard(): JSX.Element {
     setBulkRoleSubmitting(true);
     setActionError(null);
     try {
-      await Promise.all(
-        selectedPractitioners.map(async (p) => {
-          const practitionerId = p.id;
-          if (!practitionerId) return;
+      // Each entry is an access-policy warning (security-relevant — a badge
+      // that no longer matches real server-enforced access) or an audit
+      // warning (compliance-relevant but non-blocking), or null if both
+      // succeeded. Access-policy warnings take priority when both occur for
+      // the same person, since they describe a real permissions mismatch.
+      const warnings = (
+        await Promise.all(
+          selectedPractitioners.map(async (p): Promise<string | null> => {
+            const practitionerId = p.id;
+            if (!practitionerId) return null;
 
-          const existing = findRole(p);
-          const previousRoles = getRoleValues(existing);
-          const name = `${p.name?.[0]?.given?.join(' ') ?? ''} ${p.name?.[0]?.family ?? ''}`.trim() || '(unnamed)';
-          const practitionerRef = `Practitioner/${practitionerId}`;
+            const existing = findRole(p);
+            const previousRoles = getRoleValues(existing);
+            const name = `${p.name?.[0]?.given?.join(' ') ?? ''} ${p.name?.[0]?.family ?? ''}`.trim() || '(unnamed)';
+            const practitionerRef = `Practitioner/${practitionerId}`;
 
-          let finalRoles: RoleValue[];
-          if (bulkRoleAction === 'replace') {
-            finalRoles = bulkRoles;
-          } else if (bulkRoleAction === 'add') {
-            finalRoles = Array.from(new Set([...previousRoles, ...bulkRoles]));
-          } else {
-            finalRoles = previousRoles.filter((r) => !bulkRoles.includes(r));
-          }
+            let finalRoles: RoleValue[];
+            if (bulkRoleAction === 'replace') {
+              finalRoles = bulkRoles;
+            } else if (bulkRoleAction === 'add') {
+              finalRoles = Array.from(new Set([...previousRoles, ...bulkRoles]));
+            } else {
+              finalRoles = previousRoles.filter((r) => !bulkRoles.includes(r));
+            }
 
-          const unchanged =
-            finalRoles.length === previousRoles.length && finalRoles.every((r) => previousRoles.includes(r));
-          if (unchanged) return;
+            const unchanged =
+              finalRoles.length === previousRoles.length && finalRoles.every((r) => previousRoles.includes(r));
+            if (unchanged) return null;
 
-          const code = buildRoleCodes(finalRoles);
+            const code = buildRoleCodes(finalRoles);
 
-          if (existing) {
-            await medplum.updateResource({ ...existing, code });
-          } else if (finalRoles.length > 0) {
-            await medplum.createResource({
-              resourceType: 'PractitionerRole',
-              active: true,
-              practitioner: { reference: practitionerRef },
-              code,
-            });
-          }
+            if (existing) {
+              await medplum.updateResource({ ...existing, code });
+            } else if (finalRoles.length > 0) {
+              await medplum.createResource({
+                resourceType: 'PractitionerRole',
+                active: true,
+                practitioner: { reference: practitionerRef },
+                code,
+              });
+            }
 
-          const membership = findMembership(p);
-          await syncAccessPolicyAndLogRoleChange(
-            medplum,
-            membership,
-            practitionerRef,
-            name,
-            previousRoles,
-            finalRoles,
-            bulkRoleReason ?? undefined,
-            bulkRoleNotes
-          );
-        })
-      );
+            const membership = findMembership(p);
+            const syncResult = await syncAccessPolicyAndLogRoleChange(
+              medplum,
+              membership,
+              practitionerRef,
+              name,
+              previousRoles,
+              finalRoles,
+              bulkRoleReason ?? undefined,
+              bulkRoleNotes
+            );
+            if (syncResult.accessPolicyWarning) {
+              return syncResult.accessPolicyWarning;
+            }
+            if (syncResult.auditWriteFailed) {
+              return `${name}: role was changed, but the audit record could not be saved.`;
+            }
+            return null;
+          })
+        )
+      ).filter((w): w is string => Boolean(w));
+
       closeBulkRoleModal();
       setSelectedIds(new Set());
       await loadData();
+
+      if (warnings.length > 0) {
+        setActionError(warnings.join(' '));
+      }
     } catch (err) {
       console.error('Bulk role assignment failed', err);
       setActionError('Bulk role assignment failed partway through. Check the console and verify affected accounts.');
@@ -338,67 +357,84 @@ export function AdminDashboard(): JSX.Element {
     setBulkDeptSubmitting(true);
     setActionError(null);
     try {
-      await Promise.all(
-        selectedPractitioners.map(async (p) => {
-          const practitionerId = p.id;
-          if (!practitionerId) return;
+      // Each entry resolves to the staff member's name if their audit write
+      // failed, or null if it succeeded (or there was nothing to change).
+      // Previously these failures were only console.error'd — the admin
+      // running a bulk action had no way to know a compliance record didn't
+      // save for one of potentially many people.
+      const auditFailures = (
+        await Promise.all(
+          selectedPractitioners.map(async (p): Promise<string | null> => {
+            const practitionerId = p.id;
+            if (!practitionerId) return null;
 
-          const existing = findRole(p);
-          const previousLocationIds =
-            existing?.location?.map((ref) => ref.reference?.replace('Location/', '') ?? '').filter(Boolean) ?? [];
-          const name = `${p.name?.[0]?.given?.join(' ') ?? ''} ${p.name?.[0]?.family ?? ''}`.trim() || '(unnamed)';
-          const practitionerRef = `Practitioner/${practitionerId}`;
+            const existing = findRole(p);
+            const previousLocationIds =
+              existing?.location?.map((ref) => ref.reference?.replace('Location/', '') ?? '').filter(Boolean) ?? [];
+            const name = `${p.name?.[0]?.given?.join(' ') ?? ''} ${p.name?.[0]?.family ?? ''}`.trim() || '(unnamed)';
+            const practitionerRef = `Practitioner/${practitionerId}`;
 
-          let finalLocationIds: string[];
-          if (bulkDeptAction === 'replace') {
-            finalLocationIds = bulkDeptLocationIds;
-          } else if (bulkDeptAction === 'add') {
-            finalLocationIds = Array.from(new Set([...previousLocationIds, ...bulkDeptLocationIds]));
-          } else {
-            finalLocationIds = previousLocationIds.filter((id) => !bulkDeptLocationIds.includes(id));
-          }
+            let finalLocationIds: string[];
+            if (bulkDeptAction === 'replace') {
+              finalLocationIds = bulkDeptLocationIds;
+            } else if (bulkDeptAction === 'add') {
+              finalLocationIds = Array.from(new Set([...previousLocationIds, ...bulkDeptLocationIds]));
+            } else {
+              finalLocationIds = previousLocationIds.filter((id) => !bulkDeptLocationIds.includes(id));
+            }
 
-          const unchanged =
-            finalLocationIds.length === previousLocationIds.length &&
-            finalLocationIds.every((id) => previousLocationIds.includes(id));
-          if (unchanged) return;
+            const unchanged =
+              finalLocationIds.length === previousLocationIds.length &&
+              finalLocationIds.every((id) => previousLocationIds.includes(id));
+            if (unchanged) return null;
 
-          const locationRefs = finalLocationIds.map((id) => ({ reference: `Location/${id}` }));
+            const locationRefs = finalLocationIds.map((id) => ({ reference: `Location/${id}` }));
 
-          if (existing) {
-            await medplum.updateResource({ ...existing, location: locationRefs });
-          } else if (finalLocationIds.length > 0) {
-            await medplum.createResource({
-              resourceType: 'PractitionerRole',
-              active: true,
-              practitioner: { reference: practitionerRef },
-              location: locationRefs,
-            });
-          }
+            // Real change first — source of truth — then audit as best-effort.
+            if (existing) {
+              await medplum.updateResource({ ...existing, location: locationRefs });
+            } else if (finalLocationIds.length > 0) {
+              await medplum.createResource({
+                resourceType: 'PractitionerRole',
+                active: true,
+                practitioner: { reference: practitionerRef },
+                location: locationRefs,
+              });
+            }
 
-          const previousNames = locations
-            .filter((l) => previousLocationIds.includes(l.id ?? ''))
-            .map((l) => l.name ?? '');
-          const newNames = locations.filter((l) => finalLocationIds.includes(l.id ?? '')).map((l) => l.name ?? '');
+            const previousNames = locations
+              .filter((l) => previousLocationIds.includes(l.id ?? ''))
+              .map((l) => l.name ?? '');
+            const newNames = locations.filter((l) => finalLocationIds.includes(l.id ?? '')).map((l) => l.name ?? '');
 
-          try {
-            await createLocationAssignmentAuditEvent(
-              medplum,
-              practitionerRef,
-              name,
-              previousNames,
-              newNames,
-              bulkDeptReason ?? undefined,
-              bulkDeptNotes
-            );
-          } catch (err) {
-            console.error('Failed to record department-assignment audit event for', name, err);
-          }
-        })
-      );
+            try {
+              await createLocationAssignmentAuditEvent(
+                medplum,
+                practitionerRef,
+                name,
+                previousNames,
+                newNames,
+                bulkDeptReason ?? undefined,
+                bulkDeptNotes
+              );
+              return null;
+            } catch (err) {
+              console.error('Failed to record department-assignment audit event for', name, err);
+              return name;
+            }
+          })
+        )
+      ).filter((n): n is string => Boolean(n));
+
       closeBulkDeptModal();
       setSelectedIds(new Set());
       await loadData();
+
+      if (auditFailures.length > 0) {
+        setActionError(
+          `Department assignments were applied, but the audit record could not be saved for: ${auditFailures.join(', ')}. Check the console.`
+        );
+      }
     } catch (err) {
       console.error('Bulk department assignment failed', err);
       setActionError('Bulk department assignment failed partway through. Check the console and verify affected accounts.');
@@ -461,19 +497,32 @@ export function AdminDashboard(): JSX.Element {
     setBulkStatusSubmitting(true);
     setActionError(null);
     const newActiveState = !bulkStatusDeactivating;
+    const auditFailures: string[] = [];
 
     try {
       for (const target of bulkStatusTargets) {
+        // The real status change is the source of truth and happens first.
+        // Writing the audit event before this succeeded meant a failed
+        // patch could still leave behind an audit record describing a
+        // status change that never actually happened.
+        await patchMembershipActive(target.membership, newActiveState);
+
         try {
           await createStatusChangeAuditEvent(medplum, target.membership, target.name, newActiveState, bulkReason, bulkNotes);
         } catch (err) {
           console.error('Failed to record audit event for', target.name, err);
+          auditFailures.push(target.name);
         }
-        await patchMembershipActive(target.membership, newActiveState);
       }
       closeBulkStatusModal();
       setSelectedIds(new Set());
       await loadData();
+
+      if (auditFailures.length > 0) {
+        setActionError(
+          `Status changes were applied, but the audit record could not be saved for: ${auditFailures.join(', ')}. Check the console.`
+        );
+      }
     } catch (err) {
       console.error('Bulk status change failed', err);
       setActionError('Bulk status change failed partway through. Check the console and verify affected accounts.');

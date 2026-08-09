@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import type { JSX } from 'react';
 import { useMedplum } from '@medplum/react';
 import { Modal, TextInput, Button, Stack, Alert, Text, Group } from '@mantine/core';
+import { showNotification } from '@mantine/notifications';
+import { IconAlertTriangle } from '@tabler/icons-react';
 import type { Practitioner } from '@medplum/fhirtypes';
 import { createStaffInfoChangeAuditEvent } from '../../utils/auditLog';
 
@@ -103,7 +105,19 @@ export function EditStaffInfoModal({ opened, onClose, onSuccess, practitioner }:
       try {
         await createStaffInfoChangeAuditEvent(medplum, `Practitioner/${updated.id}`, fullName, changedFields);
       } catch (err) {
+        // The real update above already succeeded, so we don't block on this —
+        // but a compliance-relevant write failing silently to the console,
+        // with no signal to the admin who made the change, is exactly the
+        // kind of blind spot that shouldn't ship. Surface it as a toast
+        // instead of swallowing it.
         console.error('Failed to record info-change audit event', err);
+        showNotification({
+          color: 'yellow',
+          icon: <IconAlertTriangle size={18} />,
+          title: 'Audit record not saved',
+          message: `${fullName}'s info was updated, but the change could not be logged to the audit trail. Check the console.`,
+          autoClose: 8000,
+        });
       }
 
       onSuccess();

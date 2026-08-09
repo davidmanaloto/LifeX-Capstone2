@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import type { JSX } from 'react';
 import { useMedplum } from '@medplum/react';
 import { Modal, MultiSelect, Select, TextInput, Textarea, Button, Stack, Alert, Text } from '@mantine/core';
+import { showNotification } from '@mantine/notifications';
+import { IconAlertTriangle } from '@tabler/icons-react';
 import type { Practitioner, PractitionerRole, ProjectMembership } from '@medplum/fhirtypes';
 import { getRoleValues, buildRoleCodes, ROLE_OPTIONS, ROLES_WITH_SPECIALTY, type RoleValue } from '../../utils/practitionerRoles';
 import { ROLE_CHANGE_REASONS } from '../../utils/auditLog';
@@ -99,7 +101,36 @@ export function EditRoleModal({
         });
       }
 
-      await syncAccessPolicyAndLogRoleChange(medplum, membership, practitionerRef, name, previousRoles, finalRoles, reason, notes);
+      const syncResult = await syncAccessPolicyAndLogRoleChange(
+        medplum,
+        membership,
+        practitionerRef,
+        name,
+        previousRoles,
+        finalRoles,
+        reason,
+        notes
+      );
+
+      // Access-policy drift is a security-relevant condition — surface it
+      // prominently and don't let it auto-dismiss like a routine notice.
+      if (syncResult.accessPolicyWarning) {
+        showNotification({
+          color: 'red',
+          icon: <IconAlertTriangle size={18} />,
+          title: 'Access permissions may not match role',
+          message: syncResult.accessPolicyWarning,
+          autoClose: false,
+        });
+      } else if (syncResult.auditWriteFailed) {
+        showNotification({
+          color: 'yellow',
+          icon: <IconAlertTriangle size={18} />,
+          title: 'Audit record not saved',
+          message: `${name}'s role was updated, but the change could not be logged to the audit trail. Check the console.`,
+          autoClose: 8000,
+        });
+      }
 
       onSuccess();
       onClose();

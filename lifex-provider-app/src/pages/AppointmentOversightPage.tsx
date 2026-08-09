@@ -2,12 +2,15 @@ import { useEffect, useMemo, useState } from 'react';
 import type { JSX } from 'react';
 import { useMedplum } from '@medplum/react';
 import type { Appointment, Practitioner, PractitionerRole } from '@medplum/fhirtypes';
-import { Table, Loader, Text, Title, Container, Group, Badge, Select, TextInput, SimpleGrid, Card } from '@mantine/core';
-import { IconSearch } from '@tabler/icons-react';
+import { Table, Loader, Text, Title, Container, Group, Badge, Select, TextInput, SimpleGrid, Card, Alert } from '@mantine/core';
+import { IconSearch, IconAlertCircle } from '@tabler/icons-react';
 import { useAdminAccess } from '../hooks/useAdminAccess';
 import { useAppointments } from '../hooks/useAppointments';
 import { useOrganizations } from '../hooks/useOrganizations';
 
+// FHIR status codes are hyphenated (e.g. "checked-in", "entered-in-error"),
+// not underscored. The previous map used `checked_in`, which never matched
+// real data and silently fell through to the gray default.
 const STATUS_COLORS: Record<string, string> = {
   booked: 'blue',
   arrived: 'teal',
@@ -16,7 +19,9 @@ const STATUS_COLORS: Record<string, string> = {
   noshow: 'orange',
   proposed: 'gray',
   pending: 'yellow',
-  checked_in: 'teal',
+  'checked-in': 'teal',
+  'entered-in-error': 'red',
+  waitlist: 'grape',
 };
 
 function formatStatusLabel(status: string | undefined): string {
@@ -32,12 +37,13 @@ interface PractitionerInfo {
 export function AppointmentOversightPage(): JSX.Element {
   const medplum = useMedplum();
   const isAdmin = useAdminAccess();
-  const { appointments, loading } = useAppointments();
+  const { appointments, loading, error } = useAppointments();
   const { organizations } = useOrganizations();
   const [practitionerInfo, setPractitionerInfo] = useState<Record<string, PractitionerInfo>>({});
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [orgFilter, setOrgFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [practitionerLookupError, setPractitionerLookupError] = useState(false);
 
   useEffect(() => {
     if (appointments.length === 0) {
@@ -52,6 +58,9 @@ export function AppointmentOversightPage(): JSX.Element {
       }
     }
 
+    let cancelled = false;
+    let anyFailed = false;
+
     Promise.all(
       Array.from(practitionerRefs).map(async (ref) => {
         try {
@@ -62,10 +71,25 @@ export function AppointmentOversightPage(): JSX.Element {
 
           let organizationId: string | undefined;
           try {
-            const roles = await medplum.searchResources('PractitionerRole', {
+            // Prefer an active role, most recently updated, since a practitioner
+            // can hold roles at multiple organizations. Without this, the org
+            // shown/filtered-on was whatever the server happened to return
+            // first for an unsorted, unfiltered query.
+            let roles = await medplum.searchResources('PractitionerRole', {
               practitioner: ref,
+              active: 'true',
+              _sort: '-_lastUpdated',
               _count: 1,
             });
+            if (roles.length === 0) {
+              // Fall back to any role (including inactive) rather than
+              // showing no organization at all.
+              roles = await medplum.searchResources('PractitionerRole', {
+                practitioner: ref,
+                _sort: '-_lastUpdated',
+                _count: 1,
+              });
+            }
             organizationId = roles[0]?.organization?.reference?.replace('Organization/', '');
           } catch {
             // Role lookup is best-effort — org filter just won't apply to this appointment.
@@ -73,12 +97,19 @@ export function AppointmentOversightPage(): JSX.Element {
 
           return [ref, { name, organizationId }] as const;
         } catch {
+          anyFailed = true;
           return [ref, { name: ref }] as const;
         }
       })
     ).then((entries) => {
+      if (cancelled) return;
       setPractitionerInfo(Object.fromEntries(entries));
+      setPractitionerLookupError(anyFailed);
     });
+
+    return () => {
+      cancelled = true;
+    };
   }, [appointments, medplum]);
 
   const summary = useMemo(() => {
@@ -124,6 +155,16 @@ export function AppointmentOversightPage(): JSX.Element {
     );
   }
 
+  if (error) {
+    return (
+      <Container>
+        <Alert color="red" icon={<IconAlertCircle />} title="Couldn't load appointments">
+          {error.message || 'Something went wrong while loading appointment data. Try refreshing the page.'}
+        </Alert>
+      </Container>
+    );
+  }
+
   const statusOptions = Array.from(new Set(appointments.map((a) => a.status).filter(Boolean))) as string[];
 
   return (
@@ -135,6 +176,13 @@ export function AppointmentOversightPage(): JSX.Element {
       <Text size="sm" c="dimmed" mb="md">
         Read-only view. Patient identity is not shown here — see individual patient charts for that.
       </Text>
+
+      {practitionerLookupError && (
+        <Alert color="yellow" icon={<IconAlertCircle />} mb="md" title="Some practitioner details may be incomplete">
+          Some practitioner names or organizations couldn't be loaded. Filtering and search may be incomplete for
+          those appointments.
+        </Alert>
+      )}
 
       <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="md" mb="lg">
         <Card withBorder padding="md">
