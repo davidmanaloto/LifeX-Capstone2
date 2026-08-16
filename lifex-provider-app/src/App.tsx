@@ -7,6 +7,7 @@ import {
   IconApps,
   IconBook2,
   IconBuildingHospital,
+  IconCalendar,
   IconCalendarEvent,
   IconClipboardCheck,
   IconMail,
@@ -21,7 +22,7 @@ import {
   IconUsers,
 } from '@tabler/icons-react';
 import type { JSX } from 'react';
-import { Suspense, useState } from 'react';
+import { Suspense, useState, useEffect } from 'react';
 import { Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router';
 import { TaskDetailsModal } from './components/tasks/TaskDetailsModal';
 import { hasScriptSureIdentifier } from './components/utils';
@@ -78,6 +79,10 @@ import { SignInPage } from './pages/SignInPage';
 import { SmartHealthLinkImportPage } from './pages/smart/SmartHealthLinkImportPage';
 import { SpacesPage } from './pages/spaces/SpacesPage';
 import { TasksPage } from './pages/tasks/TasksPage';
+import { RegistrationPage } from './pages/receptionist/RegistrationPage';
+import { ReceptionistPatientSearchPage } from './pages/receptionist/ReceptionistPatientSearchPage';
+import { ReceptionistPatientProfile } from './pages/receptionist/ReceptionistPatientProfile';
+import { AppointmentQueuePage } from './pages/receptionist/AppointmentQueuePage';
 
 export function App(): JSX.Element | null {
   const medplum = useMedplum();
@@ -94,7 +99,7 @@ export function App(): JSX.Element | null {
   const setupDismissed = setupDisabledByProject || setupDismissedByUser;
   const { hasAccess: hasDoseSpotRaw } = useDoseSpotAccess();
   const isAdmin = useAdminAccess();
-  const { isDoctor, isNurse } = usePractitionerRoles();
+  const { isDoctor, isNurse, isReceptionist } = usePractitionerRoles();
   const membership = medplum.getProjectMembership();
   const hasScriptSureRaw = hasScriptSureIdentifier(membership);
   const hasDoseSpot = hasDoseSpotRaw && isDoctor;
@@ -104,6 +109,15 @@ export function App(): JSX.Element | null {
     localStorage.setItem(SETUP_DISMISSED_KEY, 'true');
     setSetupDismissedByUser(true);
   };
+
+  useEffect(() => {
+    if (isReceptionist) {
+      document.body.classList.add('receptionist-mode');
+    } else {
+      document.body.classList.remove('receptionist-mode');
+    }
+    return () => document.body.classList.remove('receptionist-mode');
+  }, [isReceptionist]);
 
   if (medplum.isLoading()) {
     return null;
@@ -118,40 +132,46 @@ export function App(): JSX.Element | null {
       showLayoutVersionToggle={false}
       menus={
         profile
-          ? [
+          ? isReceptionist ? [
+              { title: 'Front Desk', icon: <IconCalendar size={24} />, links: [
+                { label: 'Registration', href: '/receptionist/registration' },
+                { label: 'Search', href: '/receptionist/search' },
+                { label: 'Appointment / Queue', href: '/receptionist/appointment' }
+              ] },
+            ] : [
               {
                 links: [
-                  ...(!isAdmin ? [{ icon: <IconBook2 />, label: 'Spaces', href: '/Spaces/Communication' }] : []),
-                  ...(!isAdmin ? [{ icon: <IconUsers />, label: 'Patients', href: '/Patient?_count=20&_fields=name,email,gender&_sort=-_lastUpdated', }] : []),
+                  ...(!isAdmin && !isReceptionist ? [{ icon: <IconBook2 />, label: 'Spaces', href: '/Spaces/Communication' }] : []),
+                  ...(!isAdmin && !isReceptionist ? [{ icon: <IconUsers />, label: 'Patients', href: '/Patient?_count=20&_fields=name,email,gender&_sort=-_lastUpdated', }] : []),
                   ...(!isAdmin
                     ? [{ icon: <IconCalendarEvent />, label: 'Schedule', href: `/Calendar/Schedule` }]
                     : []),
-                  { icon: <IconMapPin />, label: 'Locations', href: '/admin/locations' },
-                  { icon: <IconCalendarEvent />, label: 'Appointments', href: '/admin/appointments' },
-                  { icon: <IconGhost />, label: 'Ghost Accounts', href: '/admin/ghost-accounts' },
-                  {
+                  ...(isAdmin ? [{ icon: <IconMapPin />, label: 'Locations', href: '/admin/locations' }] : []),
+                  ...(isAdmin ? [{ icon: <IconCalendarEvent />, label: 'Appointments', href: '/admin/appointments' }] : []),
+                  ...(isAdmin ? [{ icon: <IconGhost />, label: 'Ghost Accounts', href: '/admin/ghost-accounts' }] : []),
+                  ...(!isReceptionist ? [{
                     icon: <IconMail />,
                     label: 'Messages',
                     href: `/Communication?status=in-progress`,
                     notificationCount: {
-                      resourceType: 'Communication',
+                      resourceType: 'Communication' as const,
                       countCriteria:
                         'status=in-progress&_has:Communication:part-of:_id:not=null&identifier:not=ai-message-topic&_summary=count',
                       subscriptionCriteria: `Communication?status=in-progress&_has:Communication:part-of:_id:not=null&identifier:not=ai-message-topic`,
                     },
-                  },
-                  {
+                  }] : []),
+                  ...(!isReceptionist ? [{
                     icon: <IconClipboardCheck />,
                     label: 'Tasks',
                     href: `/Task?owner=${getReferenceString(profile)}&_sort=-_lastUpdated&status=requested,ready,received,accepted,in-progress,draft`,
                     notificationCount: {
-                      resourceType: 'Task',
+                      resourceType: 'Task' as const,
                       countCriteria: `owner=${getReferenceString(profile)}&status=requested,ready,received,accepted,in-progress,draft&_summary=count`,
                       subscriptionCriteria: `Task?owner=${getReferenceString(profile)}&status=requested,ready,received,accepted,in-progress,draft`,
                     },
-                  },
-                  { icon: <IconBuildingHospital />, label: 'Organizations', href: '/admin/organizations' },
-                  ...(!isDoctor && !isNurse && !isAdmin
+                  }] : []),
+                  ...(isAdmin ? [{ icon: <IconBuildingHospital />, label: 'Organizations', href: '/admin/organizations' }] : []),
+                  ...(!isDoctor && !isNurse && !isAdmin && !isReceptionist
                     ? [{ icon: <IconPrinter />, label: 'Faxes', href: '/Fax/Communication' }]
                     : []),
                   ...(isAdmin
@@ -188,8 +208,8 @@ export function App(): JSX.Element | null {
                         },
                       ]
                     : []),
-                  ...(!isAdmin ? [{ icon: <IconUserPlus />, label: 'New Patient', href: '/onboarding' }] : []),
-                  { icon: <IconApps />, label: 'Integrations', href: '/integrations' },
+                  ...(!isAdmin && !isReceptionist ? [{ icon: <IconUserPlus />, label: 'New Patient', href: '/onboarding' }] : []),
+                  ...(!isReceptionist ? [{ icon: <IconApps />, label: 'Integrations', href: '/integrations' }] : []),
                   ...(hasDoseSpot
                     ? [
                         {
@@ -210,13 +230,15 @@ export function App(): JSX.Element | null {
                         },
                       ]
                     : []),
-                  { icon: <IconQrcode />, label: 'SMART Health Link', href: '/smart-health-link' },
+                  ...(!isReceptionist ? [{ icon: <IconQrcode />, label: 'SMART Health Link', href: '/smart-health-link' }] : []),
                 ],
               },
             ]
           : undefined
       }
       resourceTypeSearchDisabled={true}
+      headerSearchDisabled={isReceptionist}
+      searchDisabled={isReceptionist}
       spotlightPatientsOnly={true}
     >
       <Suspense fallback={<Loading />}>
@@ -304,6 +326,10 @@ export function App(): JSX.Element | null {
               {hasScriptSure && <Route path="/scriptsure" element={<ScriptSurePage />} />}
               <Route path="/integrations" element={<IntegrationsPage />} />
               <Route path="/smart-health-link" element={<SmartHealthLinkImportPage />} />
+              <Route path="/receptionist/registration" element={<RegistrationPage />} />
+              <Route path="/receptionist/search" element={<ReceptionistPatientSearchPage />} />
+              <Route path="/receptionist/patient/:id" element={<ReceptionistPatientProfile />} />
+              <Route path="/receptionist/appointment" element={<AppointmentQueuePage />} />
               <Route path="/:resourceType" element={<SearchPage />} />
               <Route path="/:resourceType/new" element={<ResourceCreatePage />} />
               <Route path="/:resourceType/:id" element={<ResourcePage />}>

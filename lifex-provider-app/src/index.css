@@ -70,3 +70,17 @@
 .grecaptcha-badge {
   visibility: hidden;
 }
+
+ /* Receptionist Mode: Hide Global Search */
+.receptionist-mode nav form,
+.receptionist-mode nav .medplum-search-control,
+.receptionist-mode nav input[type="search"],
+.receptionist-mode nav [aria-label="Search"] {
+  display: none !important;
+}
+
+@media print {
+  body * { visibility: hidden; }
+  .print-ticket, .print-ticket * { visibility: visible; }
+  .print-ticket { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+}

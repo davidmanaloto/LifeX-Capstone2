@@ -141,7 +141,7 @@ export function NewUserPage(): JSX.Element {
         firstName: firstName.trim(),
         lastName: lastName.trim(),
         email: email.trim(),
-        sendEmail: false,
+        sendEmail: true,
         scope: 'project',
         membership: { admin: makeAdmin || undefined },
       })) as ProjectMembership;

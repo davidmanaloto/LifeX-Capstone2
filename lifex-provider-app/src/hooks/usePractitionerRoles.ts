@@ -9,6 +9,7 @@ interface UsePractitionerRolesResult {
   loading: boolean;
   isDoctor: boolean;
   isNurse: boolean;
+  isReceptionist: boolean;
 }
 
 // Reads the current logged-in user's own PractitionerRole(s) so the UI can
@@ -58,5 +59,6 @@ export function usePractitionerRoles(): UsePractitionerRolesResult {
     loading,
     isDoctor: roles.includes('doctor'),
     isNurse: roles.includes('nurse'),
+    isReceptionist: roles.includes('receptionist'),
   };
 }
